@@ -1,68 +1,82 @@
-# JaGuard: Jamming Correction of GNSS Deviation with Deep Temporal Graphs
+# JaGNet: Detection, Identification and Position Error Correction of GNSS Jamming with Deep Temporal Graphs
 
-## Overview
+JaGNet is a single-layer heterogeneous graph convolutional LSTM over star graphs of a GNSS receiver and its satellites.
+From the standard navigation output of the receiver (NMEA or an equivalent binary protocol such as UBX), it
 
-**JaGuard (Jamming Guardian)** is a deep temporal graph neural network designed to estimate and correct jamming-induced positional drift in GNSS systems. 
-JaGuard defines this task as a **dynamic graph regression problem**. It models the satellite-receiver constellation as a sequence of heterogeneous star graphs, capturing the physical deterioration of the signal over time.
+- **detects** jamming,
+- **identifies** the jammer type (CW, 3×CW, FM) and power (−45 to −70 dBm), and
+- **corrects** the reported position, only in windows identified as jammed.
 
-### Key Features:
-- **Dynamic Star Graph:** Models the receiver as a central node and visible satellites as leaf nodes.
-- **Spatiotemporal Fusion:** Uses a **HeteroGCLSTM** layer to process 10-second windows of signal history.
-- **Minimalist Input:** Operates exclusively on standard NMEA observables (SNR, Azimuth, Elevation; Latitude and Longitude).
-- **High Resilience:** Maintains centimeter-level accuracy even under severe -45 dBm jamming and  data starvation.
+This repository contains the code of the paper, from parsing the receiver logs to the tables of the results.
 
-
-## Project Structure
+## Repository structure
 
 ```text
-├── gnss/                  # Core library
-│   ├── train/             # Training logic
-│   ├── dataset.py         # Graph construction & normalization
-│   └── model.py           # JaGuard architecture 
-├── params.yaml            # Central experiment configuration
-├── prepare_data.py        # Data preprocessing
-├── run_experiment.py      # Execution for a single configuration
-├── run_all_experiments.py # Master script for automated experimental sweeps
-├── dvc.yaml               # DVC pipeline orchestration
-└── README.md 
+├── src/
+│   ├── jagnet.py                   # complete pipeline: UBX parsing, graph construction, JaGNet, baselines, training,
+│   │                               # evaluation, ablation, transfer experiments and reports (Tables II, IV to VIII, X)
+│   ├── run_multiconstellation.sh   # GPS + Galileo + BeiDou satellites as graph nodes (Table IX)
+│   ├── check_same_windows.py       # checks that the GPS-only and multi-constellation runs use identical windows
+│   ├── jammertest_detect.py        # detection over the air: Jammertest 2024 (Table III)
+│   ├── antarctica_detect.py        # detection over the air: Laura Bassi cruise (Table III)
+│   ├── antarctica_summary.py       # summary of the cruise predictions (Table III)
+│   ├── threshold_detect.py         # non-learned reference for the field tests: GPS C/N0 threshold (Table III)
+│   ├── bench_pi.py                 # model size, MFLOP and inference latency (Table XI)
+│   ├── ubx_audit.py                # statistics of the recordings (Section V-A)
+│   ├── detection_physics.py        # C/N0 degradation per jammer type and power (Section VI-G)
+│   └── memory_history.py           # GPS satellites that lost lock within a window (Section VI-G)
+├── docs/
+│   ├── reproduce.md                # commands for every table and result of the paper
+│   └── raspberry_pi_benchmark.md   # setting up a Raspberry Pi 5 for the latency benchmark
+├── data/README.md                  # datasets and the expected folder layout
+├── requirements.txt
+├── LICENSE                         # Apache License 2.0
+└── THIRD_PARTY_NOTICES.md
 ```
+
+All scripts are run from the repository root, e.g. `python3 src/jagnet.py --help`. They read the data from `data/` and
+write to `results/` by default (both are excluded from git).
+
 ## Installation
 
-Make sure you have [Conda](https://docs.conda.io/en/latest/) installed:
+Python 3.9 or newer.
 
-### 1. Create environment
-conda create --solver classic -n gnss-py310 \
-  python=3.10 \
-  numpy=1.24.4 \
-  scipy=1.15.2 \
-  pandas=1.3.5 \
-  scikit-learn \
-  -c conda-forge -y
-
-### 2. Activate environment
-source $(conda info --base)/etc/profile.d/conda.sh
-conda activate gnss-py310
-
-### 3. Install remaining dependencies
+```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+```
 
+PyTorch Geometric is used without its optional compiled extensions, and the heterogeneous graph LSTM is included in
+`src/jagnet.py`, so `torch_geometric_temporal` is not needed. A GPU is optional: the models are small, and the experiments
+run as many parallel CPU jobs (`--workers`).
 
-## Automated Pipeline
+## Data
 
-This project is fully instrumented with Data Version Control (DVC). To simplify the research workflow, we use an automated sweep script that manages parameter updates and triggers the DVC pipeline internally. 
-This script automatically updates params.yaml for each configuration and executes dvc repro for you.
+The laboratory dataset (1,615 hardware-in-the-loop recordings of a u-blox MAX-M10S receiver under CW, 3×CW and FM jamming
+at six powers, at six static locations and on eleven railway and bus routes) is available on Zenodo:
+[doi:10.5281/zenodo.24774870](https://doi.org/10.5281/zenodo.24774870). The two over-the-air datasets used for the
+detection tests are public as well. See [`data/README.md`](data/README.md) for the downloads and the expected layout.
 
-### 1. Run the full sweep with default settings 
-python run_all_experiments.py
+## Quick start
 
-### 2. Optional: Run a dry-run to see the experiment matrix without executing
-python run_all_experiments.py --dry-run
+```bash
+# parse the static recordings, train JaGNet and the baselines (ten seeds, leave-one-location-out), report
+python3 src/jagnet.py prep   --data-root data --out results/final
+python3 src/jagnet.py run    --out results/final --device cpu --workers 32
+python3 src/jagnet.py report --out results/final          # -> results/final/report.md
+```
 
-#### 3. Optional: Filter by specific receivers or define custom seeds
-python run_all_experiments.py --receivers Ublox10,GP01 --seeds 42,2024
+The defaults are the settings of the paper. Runs are resumable: finished jobs are cached in `<out>/jobs/` and skipped,
+and several processes can share one output folder. [`docs/reproduce.md`](docs/reproduce.md) lists the commands for every
+table of the paper.
 
-## Citation
+## Paper
 
+I. Kesić, A. Blatnik, C. Fortuna and B. Bertalanič, “JaGNet: Detection, Identification and Position Error Correction of
+GNSS Jamming with Deep Temporal Graphs,” *IEEE Transactions on Mobile Computing*, accepted for publication.
 
+## License
 
-
+The code is released under the Apache License 2.0 ([`LICENSE`](LICENSE)). `src/jagnet.py` includes a class adapted from
+PyTorch Geometric Temporal under the MIT License ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)). The dataset on
+Zenodo is released under CC BY 4.0.
